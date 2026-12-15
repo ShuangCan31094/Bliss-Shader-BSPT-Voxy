@@ -244,9 +244,24 @@ vec2 SSRT_Shadows(vec3 viewPos, bool depthCheck, vec3 lightDir, float noise, boo
 	
 	vec3 newPos = position + direction * noise;
 	// literally shadow bias to fight shadow acne due to precision problems when comparing sampled depth and marched position
+#if defined DISTANT_HORIZONS && VOXY_LOD_SSRT_MATCH_VANILLA == 1
+	// VOXY-LOD-PATCH (v2.08): LOD 像素使用与 vanilla 区块相同的 march 偏置（上游 DH 分支为 1.25）
 	newPos += direction * 0.3;
+#else
+	newPos += direction * (depthCheck ? 1.25 : 0.3);
+#endif
 
+#if defined DISTANT_HORIZONS && VOXY_LOD_SSRT_MATCH_VANILLA == 1
+	// VOXY-LOD-PATCH (v2.08): SSS 累积窗口对齐 vanilla 同距离曲线。上游 DH 分支用 dhFarPlane 线性化，
+	// 窗口在远景恒接近 1.0（任何命中都计入 SS_directLight.g），虚高的 SS_shadows 经
+	// SubsurfaceScattering_sun 的 exp(-4*SS_shadows) 把 LOD 树叶的次表面散射压到接近 0。
+	// swapperlinZ 对 clip 深度的逆映射恒等于 2d/(d+_far)，故 vanilla 等效曲线只需把 _far 换回 far*4：
+	float SSSdistanceScale = depthCheck
+		? 1.0 / (1.0 + (2.0 * length(viewPos) / (length(viewPos) + far * 4.0)) * 32.0)
+		: 1.0 / (1.0 + swapperlinZ(position.z, _near, _far) * 32.0);
+#else
 	float SSSdistanceScale = 1.0 / (1.0 + swapperlinZ(position.z, _near, _far) * 32.0);
+#endif
 	float distanceScale2 = 1.0 + length(mat3(gbufferModelViewInverse) * viewPos) / 150.0;
 
 	for (int i = 0; i < int(samples); i++) {
@@ -684,7 +699,7 @@ void main() {
 	}
 
 	#ifdef DISTANT_HORIZONS
-		vec3 viewPos = toScreenSpace_DH(texcoord/RENDER_SCALE - TAA_Offset*texelSize*0.5, z, DH_depth1);
+		vec3 viewPos = toScreenSpace_DH(texcoord/RENDER_SCALE - (isDHrange ? vec2(0.0) : TAA_Offset*texelSize*0.5), z, DH_depth1);
 	#else
 		vec3 viewPos = toScreenSpace(vec3(texcoord/RENDER_SCALE - TAA_Offset*texelSize*0.5, z));
 	#endif
@@ -744,12 +759,14 @@ void main() {
 		feetPlayerPos += gbufferModelViewInverse[3].xyz;
 
 		#ifdef DISTANT_HORIZONS
-			vec3 playerPos0 = toWorldSpace(toScreenSpace_DH(texcoord/RENDER_SCALE-TAA_Offset*texelSize*0.5, z0, DH_depth0));
+			vec3 playerPos0 = toWorldSpace(toScreenSpace_DH(texcoord/RENDER_SCALE - (z0 >= 1.0 ? vec2(0.0) : TAA_Offset*texelSize*0.5), z0, DH_depth0));
+			bool missingSurface = (z0 >= 1.0 && DH_depth0 >= 1.0);
+			bool missingBottom  = (z >= 1.0 && DH_depth1 >= 1.0);
+			float Vdiff = (missingSurface || missingBottom) ? 0.0 : distance(feetPlayerPos, playerPos0);
 		#else
 			vec3 playerPos0 = toWorldSpace(toScreenSpace(vec3(texcoord/RENDER_SCALE-TAA_Offset*texelSize*0.5,z0)));
+			float Vdiff = distance(feetPlayerPos, playerPos0);
 		#endif
-
-		float Vdiff = distance(feetPlayerPos, playerPos0);
 		float estimatedDepth = Vdiff * abs(feetPlayerPos_normalized.y);// assuming water plane
 
 		// force the absorbance to start way closer to the water surface in low light areas, so the water is visible in caves and such.
@@ -782,7 +799,8 @@ void main() {
 		if(nightVision > 0.0) Absorbtion += exp(-totEpsilon * 25.0) * nightVision;
 
 		// apply caustics to the lighting, and make sure they dont look weird
-		DirectLightColor *= pow(mix(1.0, waterCaustics(feetPlayerPos + cameraPosition, WsunVec) * WATER_CAUSTICS_BRIGHTNESS, clamp(estimatedDepth,0,1)), WATER_CAUSTICS_STRENGTH);
+		float causticsFade = clamp(1.0 - length(feetPlayerPos) / min(far, 128.0), 0.0, 1.0);
+		DirectLightColor *= pow(mix(1.0, waterCaustics(feetPlayerPos + cameraPosition, WsunVec) * WATER_CAUSTICS_BRIGHTNESS, clamp(estimatedDepth,0,1) * causticsFade), WATER_CAUSTICS_STRENGTH);
 	}
 
 	if (swappedDepth < 1.0) {
@@ -882,7 +900,13 @@ void main() {
 				#endif
 
 				#ifdef SCREENSPACE_CONTACT_SHADOWS
-					vec2 SS_directLight = SSRT_Shadows(toScreenSpace_DH(texcoord/RENDER_SCALE, z, DH_depth1), isDHrange, normalize(WsunVec*mat3(gbufferModelViewInverse)), interleaved_gradientNoise_temporal(), sunSSS_density > 0.0 && shadowMapFalloff2 < 1.0, hand);
+					vec3 ssrtStartPos = toScreenSpace_DH(texcoord/RENDER_SCALE, z, DH_depth1);
+#if defined DISTANT_HORIZONS && VOXY_LOD_SSRT_MATCH_VANILLA == 1
+					// VOXY-LOD-PATCH (v2.08): 移除 DH 专用起笔偏移，LOD 与 vanilla 区块一样直接从表面起笔
+#else
+					if (isDHrange) ssrtStartPos += worldToView(FlatNormals) * max(0.08, -ssrtStartPos.z * 0.0025);
+#endif
+					vec2 SS_directLight = SSRT_Shadows(ssrtStartPos, isDHrange, normalize(WsunVec*mat3(gbufferModelViewInverse)), interleaved_gradientNoise_temporal(), sunSSS_density > 0.0 && shadowMapFalloff2 < 1.0, hand);
 
 					// combine shadowmap with a minumum shadow determined by the screenspace shadows.
 					shadowColor *= SS_directLight.r;

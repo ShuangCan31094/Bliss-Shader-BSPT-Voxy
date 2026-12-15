@@ -19,6 +19,9 @@ uniform sampler2D depthtex1;
 #endif
 
 uniform sampler2D colortex2;
+#ifdef VOXY
+	uniform sampler2D colortex16;
+#endif
 uniform sampler2D colortex3;
 uniform sampler2D colortex4;
 uniform sampler2D colortex6;
@@ -215,6 +218,9 @@ void main() {
 
 	float alpha = texture2D(colortex7,tc).a ;
 	float blendedAlpha = texture2D(colortex2, tc).a;
+	#ifdef VOXY
+		blendedAlpha = max(blendedAlpha, texture2D(colortex16, tc).a);
+	#endif
 
 	bool iswater = alpha > 0.99;
 
@@ -269,14 +275,18 @@ void main() {
 			vec2 lightmap = decodeVec2(texelFetch2D(colortex14,ivec2(tc/texelSize),0).x);
 
 			#ifdef DISTANT_HORIZONS
-				if(z >= 1.0) lightmap.y = 0.99;
+				if(z >= 1.0 && lightmap.y <= 0.001) lightmap.y = 0.99;
 			#endif
 		#else
 			vec2 lightmap = decodeVec2(texelFetch2D(colortex14,ivec2(tc/texelSize),0).a);
 			lightmap.y = 1.0;
 		#endif
 
-		float Vdiff = distance(viewPos1, viewPos0);
+		#ifdef DISTANT_HORIZONS
+			float Vdiff = ((z0 >= 1.0 && DH_z0 >= 1.0) || (z >= 1.0 && DH_z >= 1.0)) ? 0.0 : distance(viewPos1, viewPos0);
+		#else
+			float Vdiff = distance(viewPos1, viewPos0);
+		#endif
 		float estimatedDepth = Vdiff * abs(normalize(playerPos).y);
 		float estimatedSunDepth = Vdiff / abs(WsunVec.y); //assuming water plane
 

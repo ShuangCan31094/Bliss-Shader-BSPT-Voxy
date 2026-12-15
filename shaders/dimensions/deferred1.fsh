@@ -54,9 +54,12 @@ void main() {
 	if(hand) convertHandDepth(newTex);
 
 	#ifdef DISTANT_HORIZONS
+		float QuarterResVanilla0 = texelFetch2D(depthtex0, ivec2(gl_FragCoord.xy*4), 0).x;
 		float QuarterResDepth = texelFetch2D(dhDepthTex, ivec2(gl_FragCoord.xy*4), 0).x;
-		QuarterResDepth = DH_linZ(QuarterResDepth);
-   		gl_FragData[1].a = QuarterResDepth*QuarterResDepth*65000.0;
+		float mixedLinZ = (QuarterResVanilla0 < 1.0)
+			? clamp(linZ(QuarterResVanilla0) * far / dhFarPlane, 0.0, 1.0)
+			: DH_linZ(QuarterResDepth);
+   		gl_FragData[1].a = mixedLinZ*mixedLinZ*65000.0;
 	#endif
 	
 	newTex = linZ(newTex);

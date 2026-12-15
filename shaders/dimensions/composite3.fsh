@@ -22,6 +22,9 @@ uniform sampler2D depthtex1;
 uniform sampler2D colortex0;
 // uniform sampler2D colortex1;
 uniform sampler2D colortex2;
+#ifdef VOXY
+	uniform sampler2D colortex16; // Voxy LOD translucent forward color (written by the voxy_translucent patch)
+#endif
 uniform sampler2D colortex3;
 uniform sampler2D colortex4;
 // uniform sampler2D colortex5;
@@ -352,7 +355,7 @@ void main() {
 	#ifdef DISTANT_HORIZONS
 		float DH_depth0 = texture2D(dhDepthTex,texcoord).x;
 		float depthOpaque = z;
-		float depthOpaqueL = linearizeDepthFast(depthOpaque, near, farPlane);
+		float depthOpaqueL = linearizeDepthFast(depthOpaque, near, far);
 		
 		float dhDepthOpaque = DH_depth0;
 		float dhDepthOpaqueL = linearizeDepthFast(dhDepthOpaque, dhNearPlane, dhFarPlane);
@@ -424,6 +427,26 @@ void main() {
 
 	float bloomyFogMult = 1.0;
 
+  ////// --------------- START BLENDING FOGS AND FORWARD RENDERED COLOR
+	#ifdef VOXY
+		vec4 vanillaTranslucent = texture2D(colortex2, texcoord);
+		bool useVanillaTranslucent = (depth < 1.0 && vanillaTranslucent.a > 0.0);
+		bool blockedByVanillaOpaque = (z2 < 1.0 && (DH_depth0 <= 0.0 || DH_depth0 >= 1.0 || -toScreenSpace(vec3(texcoord/RENDER_SCALE, z2)).z <= -DH_toScreenSpace(vec3(texcoord/RENDER_SCALE, DH_depth0)).z));
+		bool lodTranslucentInFront = (!blockedByVanillaOpaque && DH_depth0 > 0.0 && DH_depth0 < 1.0 &&
+			(depth >= 1.0 || vanillaTranslucent.a <= 0.0 || -DH_toScreenSpace(vec3(texcoord/RENDER_SCALE, DH_depth0)).z < -toScreenSpace(vec3(texcoord/RENDER_SCALE, depth)).z));
+		bool lodBehindVanillaTranslucent = (useVanillaTranslucent && !blockedByVanillaOpaque && DH_depth0 > 0.0 && DH_depth0 < 1.0 &&
+			-DH_toScreenSpace(vec3(texcoord/RENDER_SCALE, DH_depth0)).z > -toScreenSpace(vec3(texcoord/RENDER_SCALE, depth)).z);
+		vec4 TranslucentShader = useVanillaTranslucent
+			? vanillaTranslucent
+			: (lodTranslucentInFront ? texelFetch2D(colortex16, ivec2(gl_FragCoord.xy), 0) : vec4(0.0));
+		if(blockedByVanillaOpaque && !useVanillaTranslucent){
+			tangentNormals = vec2(0.0);
+			albedo = vec4(0.0);
+		}
+	#else
+		vec4 TranslucentShader = texture2D(colortex2, texcoord);
+	#endif
+
   ////// --------------- distort texcoords as a refraction effect
 	vec2 refractedCoord = texcoord;
 
@@ -433,9 +456,6 @@ void main() {
 	#else
 		vec3 color = texture2D(colortex3, texcoord).rgb;
 	#endif
-
-  ////// --------------- START BLENDING FOGS AND FORWARD RENDERED COLOR
-	vec4 TranslucentShader = texture2D(colortex2, texcoord);
 
   // blend border fog. be sure to blend before and after forward rendered color blends.
 	#if defined BorderFog && defined OVERWORLD_SHADER
@@ -450,6 +470,13 @@ void main() {
 		#endif
 	#else
 		vec4 borderFog = vec4(0.0);
+	#endif
+
+  // blend LOD translucent behind vanilla translucent (e.g. held stained glass / ice)
+	#ifdef VOXY
+		if(lodBehindVanillaTranslucent){
+			blendForwardRendering(color, texelFetch2D(colortex16, ivec2(gl_FragCoord.xy), 0));
+		}
 	#endif
 
   // apply block breaking effect.

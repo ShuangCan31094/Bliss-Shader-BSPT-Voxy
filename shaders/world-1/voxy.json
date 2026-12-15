@@ -1,0 +1,92 @@
+{
+    "unusedString": "
+// voxy.json is run through the Iris preprocessor, so settings.glsl can be
+// imported inside this ignored string to make shader options (#ifdef TAA,
+// RESPONSIVE_TAA, ...) visible to the directives below.
+#include "/lib/settings.glsl"
+",
+    "version": 1,
+    "excludeLodsFromVanillaDepth": true,
+    "opaqueDrawBuffers": [1, 7, 8],
+    "translucentDrawBuffers": [16, 7, 11, 14],
+    "blending": {
+        "-1": "SRC_ALPHA ONE_MINUS_SRC_ALPHA ONE_MINUS_DST_ALPHA ONE",
+        "2": "off"
+    },
+    "taaOffset": "{
+    // must mirror the main camera TAA jitter (lib/TAA_jitter.glsl +
+    // shaders.properties framemod8) so composite-stage TAA converges on LODs
+    #if !defined TAA
+        return vec2(0.0);
+    #elif defined RESPONSIVE_TAA
+        const vec2 jitter[4] = vec2[4](
+            vec2(-0.125, -0.875),
+            vec2(0.875, -0.125),
+            vec2(0.125, 0.875),
+            vec2(-0.875, 0.125)
+        );
+        return jitter[framemod8] * texelSize;
+    #else
+        const vec2 jitter[8] = vec2[8](
+            vec2(1.0, -3.0) / 8.0,
+            vec2(-1.0, 3.0) / 8.0,
+            vec2(5.0, 1.0) / 8.0,
+            vec2(-3.0, -5.0) / 8.0,
+            vec2(-5.0, 5.0) / 8.0,
+            vec2(-7.0, -1.0) / 8.0,
+            vec2(3.0, 7.0) / 8.0,
+            vec2(7.0, 7.0) / 8.0
+        );
+        return jitter[framemod8] * texelSize;
+    #endif
+}",
+    "uniforms": [
+        "viewWidth",
+        "viewHeight",
+        "texelSize",
+        "frameCounter",
+        "framemod8",
+        "frameTimeCounter",
+        "worldTime",
+        "worldDay",
+        "sunElevation",
+        "rainStrength",
+        "wetness",
+        "isEyeInWater",
+        "near",
+        "far",
+        "sunPosition",
+        "moonPosition",
+        "cameraPosition",
+        "previousCameraPosition",
+        "eyeBrightness",
+        "gbufferProjection",
+        "gbufferProjectionInverse",
+        "gbufferPreviousProjection",
+        "gbufferModelView",
+        "gbufferModelViewInverse",
+        "gbufferPreviousModelView",
+        "shadowModelView",
+        "shadowModelViewInverse",
+        "shadowProjection",
+        "Morning",
+        "Noon",
+        "Evening",
+        "Night",
+        "vxProj",
+        "vxProjInv",
+        "vxProjPrev",
+        "vxModelView",
+        "vxModelViewInv",
+        "dhVoxyNearPlane",
+        "dhVoxyFarPlane"
+    ],
+    "samplers": {
+        "noisetex": "sampler2D",
+        "colortex4": "sampler2D",
+        "colortex5": "sampler2D",
+        "depthtex0": "sampler2D",
+        "depthtex1": "sampler2D",
+        "vxDepthTexOpaque": "sampler2D"
+    }
+}

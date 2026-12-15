@@ -38,6 +38,25 @@ const bool colortex13Clear = false;
 const bool colortex14Clear = true;
 const bool colortex15Clear = false;
 
+// Voxy LOD translucent forward color (voxy_translucent patch -> deferred1
+// transplant). Must be cleared every frame: stale LOD water pixels would
+// keep compositing the previous frame's forward color.
+//
+// NOTE: format declarations live inside a comment ON PURPOSE: Iris parses
+// buffer-format directives from comment text after preprocessing (same way
+// it parses RENDERTARGETS comments), but RGBA16F is an OpenGL enum name that
+// does not exist as a GLSL identifier - an active declaration here fails to
+// compile with C1503 "undefined variable RGBA16F". Same convention as the
+// commented format block above and as the Eclipse reference pack.
+/*
+#ifdef VOXY
+	const int colortex16Format = RGBA16F;
+#endif
+*/
+#ifdef VOXY
+	const bool colortex16Clear = true;
+#endif
+
 #ifdef SCREENSHOT_MODE
 	/*
 	const int colortex5Format = RGBA32F;			//TAA buffer (everything)
@@ -226,20 +245,42 @@ vec3 closestToCamera5taps_DH(vec2 texcoord, sampler2D depth, sampler2D dhDepth, 
 	return dmin;
 }
 
+// Sundial Lite style YCoCg + ellipsoid variance clipping TAA
+vec3 sundialRGBToYCoCg(vec3 c) {
+	c.y *= 0.5;
+	c.xz = vec2(c.x + c.z, c.x - c.z);
+	return vec3(c.x * 0.25 + c.y, c.z * 0.5, c.y + c.x * (-0.25));
+}
+
+vec3 sundialYCoCgToRGB(vec3 c) {
+	return clamp(vec3(
+		c.x + c.y - c.z,
+		c.x + c.z,
+		c.x - c.y - c.z
+	), vec3(0.0), vec3(1.0));
+}
+
+vec3 sundialClipToEllipse(vec3 avgColor, vec3 variance, vec3 prevColor) {
+	vec3 colorDiff = prevColor - avgColor;
+	vec3 norm = colorDiff / (variance + 0.0001);
+	colorDiff *= clamp(inversesqrt(max(dot(norm, norm), 1e-8)), 0.0, 1.0);
+	return avgColor + colorDiff;
+}
+
 vec4 computeTAA(vec2 texcoord, bool hand){
 
 	vec2 jitter = offsets[framemod8]*texelSize*0.5;
 	vec2 adjTC = clamp(texcoord*RENDER_SCALE - texelSize*0.5, vec2(0.0), RENDER_SCALE- texelSize*1.5);
 	vec2 adjTC_noJitter = adjTC + jitter;
 
-	// get previous frames position stuff for UV	
-	//use velocity from the nearest texel from camera in a 3x3 box in order to improve edge quality in motion	
+	// get previous frames position stuff for UV
+	// use velocity from the nearest texel from camera in a 3x3 box in order to improve edge quality in motion
 	#ifdef DISTANT_HORIZONS
-		bool depthCheck = texture2D(depthtex0,adjTC).x >= 1.0;
-		vec3 closestToCamera = closestToCamera5taps_DH(adjTC, depthtex0, dhDepthTex, depthCheck);
+		bool depthCheck = texture2D(depthtex0,texcoord*RENDER_SCALE).x >= 1.0;
+		vec3 closestToCamera = closestToCamera5taps_DH(texcoord*RENDER_SCALE, depthtex0, dhDepthTex, depthCheck);
 		vec3 viewPos = toScreenSpace_DH_special(closestToCamera, depthCheck);
 	#else
-		vec3 closestToCamera = closestToCamera5taps(adjTC, depthtex0);
+		vec3 closestToCamera = closestToCamera5taps(texcoord*RENDER_SCALE, depthtex0);
 		vec3 viewPos = toScreenSpace(closestToCamera);
 	#endif
 
@@ -255,59 +296,70 @@ vec4 computeTAA(vec2 texcoord, bool hand){
 
 	previousPosition.xy = texcoord + (hand ? vec2(0.0) : velocity);
 
-	// sample current frame, and make sure it is de-jittered
+	ivec2 texel = ivec2(gl_FragCoord.xy);
+	ivec2 maxTexel = ivec2(viewWidth, viewHeight) - 1;
+
+	// sample current frame directly at pixel center (Sundial Lite style, avoiding integer-truncation snap)
 	#ifdef TAA_UPSCALING
 		vec3 currentFrame = smoothfilter(colortex3, adjTC_noJitter).rgb;
 	#else
-		vec3 currentFrame = texelFetch2D(colortex3, ivec2(adjTC_noJitter/texelSize), 0).rgb;
+		vec3 currentFrame = texelFetch2D(colortex3, clamp(texel, ivec2(0), maxTexel), 0).rgb;
 	#endif
 
-	//reject history if off-screen and early exit
+	// reject history if off-screen and early exit
 	if (previousPosition.x < 0.0 || previousPosition.y < 0.0 || previousPosition.x > 1.0 || previousPosition.y > 1.0) return vec4(currentFrame, 1.0);
 
-	#ifdef TAA_UPSCALING
-		// Interpolating neighboorhood clampling boundaries between pixels
-		vec3 colMax = texture2D(colortex0, adjTC).rgb;
-		vec3 colMin = texture2D(colortex6, adjTC).rgb;
-	#else
-		// Assuming the history color is a blend of the 3x3 neighborhood, we clamp the history to the min and max of each channel in the 3x3 neighborhood
-		vec3 col0 = currentFrame; // can use this because its the center sample.
-		vec3 col1 = texture2D(colortex3, adjTC_noJitter + vec2( texelSize.x,	 texelSize.y)).rgb;
-		vec3 col2 = texture2D(colortex3, adjTC_noJitter + vec2( texelSize.x,	-texelSize.y)).rgb;
-		vec3 col3 = texture2D(colortex3, adjTC_noJitter + vec2(-texelSize.x,	-texelSize.y)).rgb;
-		vec3 col4 = texture2D(colortex3, adjTC_noJitter + vec2(-texelSize.x,	 texelSize.y)).rgb;
-		vec3 col5 = texture2D(colortex3, adjTC_noJitter + vec2( 0.0,			 texelSize.y)).rgb;
-		vec3 col6 = texture2D(colortex3, adjTC_noJitter + vec2( 0.0,			-texelSize.y)).rgb;
-		vec3 col7 = texture2D(colortex3, adjTC_noJitter + vec2(-texelSize.x,			0.0)).rgb;
-		vec3 col8 = texture2D(colortex3, adjTC_noJitter + vec2( texelSize.x,			0.0)).rgb;
-
-		vec3 colMax = max(col0,max(col1,max(col2,max(col3, max(col4, max(col5, max(col6, max(col7, col8))))))));
-		vec3 colMin = min(col0,min(col1,min(col2,min(col3, min(col4, min(col5, min(col6, min(col7, col8))))))));
-		
-		colMin = 0.5 * (colMin + min(col0,min(col5,min(col6,min(col7,col8)))));
-		colMax = 0.5 * (colMax + max(col0,max(col5,max(col6,max(col7,col8)))));
-	#endif
-	
 	#ifdef DAMAGE_TAKEN_EFFECT
 		////// when this triggers, use current frame UV to sample history, for a funny trailing effect.
 		if(CriticalDamageTaken > 0.01) previousPosition.xy = texcoord;
 	#endif
 
-	vec3 frameHistory = max(FastCatmulRom(colortex5, previousPosition.xy, vec4(texelSize, 1.0/texelSize), 0.75).xyz,0.0);
-	vec3 clampedframeHistory = clamp(frameHistory, colMin, colMax);
+	vec3 frameHistory = max(FastCatmulRom(colortex5, previousPosition.xy, vec4(texelSize, 1.0/texelSize), 0.5).xyz, 0.0);
 
-	float blendingFactor = BLEND_FACTOR;
+	vec3 currentTM = tonemap(max(currentFrame, 0.0));
+	vec3 historyTM = tonemap(frameHistory);
+	vec3 currentYCoCg = sundialRGBToYCoCg(currentTM);
+	vec3 historyYCoCg = sundialRGBToYCoCg(historyTM);
 
-	// reduce history usage if the camera moves to reduce artifacts in motion.
-	float cameraMovement = length(velocity/texelSize);
-	blendingFactor = clamp(cameraMovement, blendingFactor, BLEND_FACTOR_DURING_MOVEMENT);
-	if(hand) blendingFactor = clamp(cameraMovement, blendingFactor, 1.0);
+	#ifdef TAA_UPSCALING
+		vec3 colMax = sundialRGBToYCoCg(tonemap(max(texture2D(colortex0, adjTC).rgb, 0.0)));
+		vec3 colMin = sundialRGBToYCoCg(tonemap(max(texture2D(colortex6, adjTC).rgb, 0.0)));
+		vec3 avgColor = 0.5 * (colMin + colMax);
+		vec3 variance = 0.5 * (colMax - colMin);
+	#else
+		// Sundial Lite resolverAABB: 3x3 neighborhood variance in YCoCg space
+		vec3 m1 = vec3(0.0);
+		vec3 m2 = vec3(0.0);
+		for (int i = -1; i <= 1; i++) {
+			for (int j = -1; j <= 1; j++) {
+				vec3 s = texelFetch2D(colortex3, clamp(texel + ivec2(i, j), ivec2(0), maxTexel), 0).rgb;
+				vec3 sy = sundialRGBToYCoCg(tonemap(max(s, 0.0)));
+				m1 += sy;
+				m2 += sy * sy;
+			}
+		}
+		m1 /= 9.0;
+		m2 /= 9.0;
 
-	////// Increases blending factor when far from AABB, reduces ghosting
-	blendingFactor = clamp(blendingFactor + luma(abs(clampedframeHistory - frameHistory)/clampedframeHistory),0.0,1.0);
+		vec3 sampleVariance = sqrt(max(m2 - m1 * m1, vec3(0.0))) * 2.0;
+		vec3 minColor = min(m1 - sampleVariance, currentYCoCg);
+		vec3 maxColor = max(m1 + sampleVariance, currentYCoCg);
+		vec3 avgColor = 0.5 * (minColor + maxColor);
+		vec3 variance = 0.5 * (maxColor - minColor);
+	#endif
 
-	////// Blend current pixel with clamped history, apply fast tonemap beforehand to reduce flickering
-	vec3 finalResult = invTonemap(mix(tonemap(clampedframeHistory), tonemap(currentFrame), blendingFactor));
+	vec3 clippedHistoryYCoCg = sundialClipToEllipse(avgColor, variance, historyYCoCg);
+
+	// Sundial Lite history weight (0.95 stationary, smoothly reduced on velocity)
+	float velMag = length(velocity);
+	float historyWeight = 0.95 - 0.95 * min(0.8, 4.5 * sqrt(max(velMag, 0.0))) * step(closestToCamera.z, 0.999999);
+	if (hand) historyWeight = clamp(historyWeight, 0.0, 1.0 - clamp(length(velocity/texelSize), 0.0, 1.0));
+
+	vec3 blendedYCoCg = mix(currentYCoCg, clippedHistoryYCoCg, historyWeight);
+	vec3 blendedTM = sundialYCoCgToRGB(blendedYCoCg);
+	float bLuma = luma(blendedTM);
+	if (bLuma > 0.999) blendedTM *= 0.999 / bLuma;
+	vec3 finalResult = invTonemap(blendedTM);
 
 	#ifdef DAMAGE_TAKEN_EFFECT
 		////// when this triggers, do a funny trailing effect.

@@ -59,7 +59,7 @@ float getCloudShape(int LayerIndex, int LOD, in vec3 position, float minHeight, 
 			shape = min(max(coverage - smallCloud,0.0) / (1e-6+sqrt(coverage)),1.0);
 			shape *= shape;
 			return shape;
-		break; }
+		}
 	}
 
 	float toTop = maxHeight - position.y;

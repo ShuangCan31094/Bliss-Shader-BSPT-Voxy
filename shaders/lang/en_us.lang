@@ -1,4 +1,4 @@
-option.SHADER_VERSION_LABEL = Bliss-BSPT by WF99
+option.SHADER_VERSION_LABEL = Bliss-Shader-BSPT §b[Voxy支持版] by WF99
 	prefix.SHADER_VERSION_LABEL = #
 
 profile.veryLow=§aVery Low
@@ -1162,3 +1162,8 @@ option.DH_KNOWN_ISSUES.comment=Click to cycle the known issues.
 
 option.DISTANT_HORIZONS_SHADOWMAP.comment=§c DO NOT USE IF YOU DO NOT KNOW WHAT THIS IS
 option.TOGGLE_VL_FOG.comment=Toggle the volumetric fog in DH chunks.
+
+screen.VOXY_SETTINGS = Voxy Settings
+	option.VOXY_AMBIENT_OCCLUSION=Ambient Occlusion on LOD Chunks
+	option.VOXY_SSS=Sub-Surface Scattering on LOD Chunks
+	option.VOXY_REFLECTIONS=Screen-Space Reflections on LOD Chunks

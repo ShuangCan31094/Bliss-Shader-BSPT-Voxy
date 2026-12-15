@@ -36,6 +36,7 @@ out vec4 normalMat;
 out vec3 binormal;
 out vec4 tangent;
 out vec3 flatnormal;
+out float isVanillaIce80;
 
 #ifdef LARGE_WAVE_DISPLACEMENT
 	out vec3 largeWaveNormal;
@@ -192,6 +193,7 @@ void main() {
 
 	// ice
 	if (mc_Entity.x == 320) mat = 0.5;
+	isVanillaIce80 = (mc_Entity.x == 80.0 || mc_Entity.x == 320.0) ? 1.0 : 0.0;
 
 	// nether portal
 	if (mc_Entity.x == 321) mat = 0.4;

@@ -1,3 +1,5 @@
+// in Voxy patch programs uniform declarations are injected by Voxy itself
+#ifndef VOXY_PROGRAM
 uniform mat4 gbufferProjection;
 uniform mat4 gbufferProjectionInverse;
 uniform mat4 gbufferPreviousProjection;
@@ -9,6 +11,7 @@ uniform mat4 shadowModelViewInverse;
 uniform mat4 shadowProjection;
 uniform vec3 cameraPosition;
 uniform vec3 previousCameraPosition;
+#endif
 
 #define diagonal3(m) vec3((m)[0].x, (m)[1].y, m[2].z)
 #define projMAD(m, v) (diagonal3(m) * (v) + (m)[3].xyz)
@@ -21,6 +24,7 @@ vec3 toClipSpace3Prev(vec3 viewSpacePosition) {
 	return projMAD(gbufferPreviousProjection, viewSpacePosition) / -viewSpacePosition.z * 0.5 + 0.5;
 }
 
+#ifndef VOXY_PROGRAM // gl_ProjectionMatrix is a compatibility builtin, unavailable in Voxy's core-profile patches
 vec4 toClipSpace4(vec3 viewSpacePosition) {
 	return vec4(projMAD(gl_ProjectionMatrix, viewSpacePosition),1.0);
 }
@@ -28,6 +32,7 @@ vec4 toClipSpace4(vec3 viewSpacePosition) {
 vec4 toClipSpace4alt(vec3 viewSpacePosition) {
 	return vec4(projMAD(gl_ProjectionMatrix, viewSpacePosition),-viewSpacePosition.z);
 }
+#endif
 
 vec3 toNDC3(vec3 worldPos) {
 	vec4 pos = vec4(worldPos, 1.0);

@@ -1,8 +1,10 @@
 //=============== DECLARE UNIFORMS BELOW HERE ===============
+#ifndef VOXY_PROGRAM
 uniform float Morning;
 uniform float Noon;
 uniform float Evening;
 uniform float Night;
+#endif
 //=============== DECLARE UNIFORMS ABOVE HERE ===============
 
 void applySceneControllerParameters(
@@ -121,7 +123,11 @@ void applySceneControllerParameters(
 // fog = (uniform fog density, cloudy fog density)
 // ... and more, eventually
 
+#ifdef VOXY_PROGRAM // Voxy patches are core profile: no varying (and no Iris varying translation)
+struct sceneController {
+#else
 flat varying struct sceneController {
+#endif
 	vec2 smallCumulus;
 	vec2 largeCumulus;
 	vec2 altostratus;

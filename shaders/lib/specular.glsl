@@ -93,6 +93,112 @@ float shlickFresnelRoughness(float XdotN, float roughness){
 
 vec3 rayTraceSpeculars(vec3 dir, vec3 position, float dither, float quality, bool hand, inout float reflectionLength){
 
+#if defined DISTANT_HORIZONS && defined FORWARD_SPECULAR
+	if (!hand) {
+		if (position.z >= -near) return vec3(1.1);
+		// March in vanilla clip space (near = 0.05) rather than DH clip space (dhNearPlane = 16.0 for Voxy),
+		// so near water (-position.z < dhNearPlane) does not invert rayLength/maxLengths and hit the seabed.
+		vec3 clipPosition = toClipSpace3(position);
+		float maxDist = max(far, dhFarPlane) * sqrt(3.0);
+		float rayLength = ((position.z + dir.z * maxDist) > -near)
+			? (-near - position.z) / max(abs(dir.z), 1e-6) * sign(dir.z)
+			: maxDist;
+		vec3 endClip = toClipSpace3(position + dir * rayLength);
+		vec3 direction = endClip - clipPosition;
+		vec3 reflectedTC = vec3((direction.xy + clipPosition.xy) * RENDER_SCALE, 0.999999);
+
+		#if FORWARD_SSR_QUALITY == 1
+			return reflectedTC;
+		#endif
+
+		vec3 bounds = vec3(step(0.0, direction.xy), direction.z >= 0.0 ? max(1.0, endClip.z) : 0.0);
+		vec3 safeDir = vec3(
+			abs(direction.x) < 1e-7 ? 1e-7 : direction.x,
+			abs(direction.y) < 1e-7 ? 1e-7 : direction.y,
+			abs(direction.z) < 1e-7 ? 1e-7 : direction.z
+		);
+		vec3 maxLengths = (bounds - clipPosition) / safeDir;
+		float mult = max(min(min(maxLengths.x, maxLengths.y), maxLengths.z), 0.0);
+		vec3 stepv = direction * mult / quality;
+
+		clipPosition.xy *= RENDER_SCALE;
+		stepv.xy *= RENDER_SCALE;
+
+		ivec2 maxDepthCoord = textureSize(depthtex1, 0) - ivec2(1);
+		vec3 prevView = position;
+
+		// Near-shore fine steps so rays don't jump over thin shoreline banks on step 0
+		float nearOffsets[2] = float[2](0.10 + 0.08 * dither, 0.30 + 0.12 * dither);
+		for (int n = 0; n < 2; n++) {
+			vec3 nspos = clipPosition + stepv * nearOffsets[n] + vec3(0.5 * texelSize, 0.0);
+			if (nspos.x >= 0.0 && nspos.x <= 1.0 && nspos.y >= 0.0 && nspos.y <= 1.0) {
+				vec2 nUV = nspos.xy / RENDER_SCALE;
+				vec3 nCurView = toScreenSpace(vec3(nUV, nspos.z));
+				ivec2 nCoord = clamp(ivec2(nspos.xy / texelSize), ivec2(0), maxDepthCoord);
+				float nVanilla = texelFetch2D(depthtex1, nCoord, 0).r;
+				float nHit = -1.0;
+				vec3 nSurf = vec3(0.0);
+				if (nVanilla > 0.0 && nVanilla < 1.0) {
+					nSurf = toScreenSpace(vec3(nUV, nVanilla));
+					nHit = DH_toClipSpace3(nSurf).z;
+				} else {
+					float nDH = texelFetch2D(dhDepthTex1, nCoord, 0).r;
+					if (nDH > 0.0 && nDH < 1.0) {
+						nSurf = DH_toScreenSpace(vec3(nUV, nDH));
+						nHit = nDH;
+					}
+				}
+				if (nHit >= 0.0) {
+					float nThick = max(1.0, abs(nCurView.z - prevView.z));
+					if (nSurf.z <= nCurView.z + nThick && nSurf.z >= nCurView.z - nThick) {
+						return vec3(nUV, nHit);
+					}
+				}
+				prevView = nCurView;
+			}
+		}
+
+		vec3 spos = clipPosition + stepv * (0.5 + dither) + vec3(0.5 * texelSize, 0.0);
+		vec2 screenUV = spos.xy / RENDER_SCALE;
+
+		for (int i = 0; i <= int(quality); i++) {
+			if (spos.x < 0.0 || spos.x > 1.0 || spos.y < 0.0 || spos.y > 1.0) return vec3(1.1);
+
+			screenUV = spos.xy / RENDER_SCALE;
+			vec3 curView = toScreenSpace(vec3(screenUV, spos.z));
+			ivec2 depthCoord = clamp(ivec2(spos.xy / texelSize), ivec2(0), maxDepthCoord);
+
+			float vanillaDepth = texelFetch2D(depthtex1, depthCoord, 0).r;
+			float hitDepthDH = -1.0;
+			vec3 surfView = vec3(0.0);
+
+			if (vanillaDepth > 0.0 && vanillaDepth < 1.0) {
+				surfView = toScreenSpace(vec3(screenUV, vanillaDepth));
+				hitDepthDH = DH_toClipSpace3(surfView).z;
+			} else {
+				float dhD = texelFetch2D(dhDepthTex1, depthCoord, 0).r;
+				if (dhD > 0.0 && dhD < 1.0) {
+					surfView = DH_toScreenSpace(vec3(screenUV, dhD));
+					hitDepthDH = dhD;
+				}
+			}
+
+			if (hitDepthDH >= 0.0) {
+				float stepDelta = abs(curView.z - prevView.z);
+				float thickness = min(stepDelta, max(1.5, -curView.z * 0.06));
+				if (surfView.z <= curView.z + thickness && surfView.z >= curView.z - thickness) {
+					return vec3(screenUV, hitDepthDH);
+				}
+			}
+
+			prevView = curView;
+			spos += stepv;
+			reflectionLength += 1.0 / quality;
+		}
+		return vec3(1.1);
+	}
+#endif
+
 	float biasAmount = 0.0001;
 
 	vec3 clipPosition = toClipSpace3(position);
@@ -185,7 +291,12 @@ vec4 screenSpaceReflections(
 
 	float LOD = mix(0.0, 6.0*(1.0-exp(-15.0*sqrt(roughness))), 1.0-pow(1.0-reflectionLength,5.0));
 
+#if defined DISTANT_HORIZONS && defined FORWARD_SPECULAR
+	vec3 hitViewPos = isHand ? toScreenSpace(raytracePos) : DH_toScreenSpace(raytracePos);
+	vec3 previousPosition = toPreviousPos(hitViewPos);
+#else
 	vec3 previousPosition = toPreviousPos(toScreenSpace(raytracePos));
+#endif
 	previousPosition.xy = projMAD(gbufferPreviousProjection, previousPosition).xy / -previousPosition.z * 0.5 + 0.5;
 
 	previousPosition.xy = clamp(previousPosition.xy, 0.0, 1.0);

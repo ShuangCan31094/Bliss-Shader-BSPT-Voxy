@@ -73,6 +73,7 @@ in vec4 tangent;
 in vec4 normalMat;
 in vec3 binormal;
 in vec3 flatnormal;
+in float isVanillaIce80;
 
 #ifdef LARGE_WAVE_DISPLACEMENT
 	in vec3 largeWaveNormal;
@@ -99,6 +100,9 @@ uniform float waterEnteredAltitude;
 #include "/lib/Shadow_Params.glsl"
 #include "/lib/tonemaps.glsl"
 #include "/lib/projections.glsl"
+#ifdef DISTANT_HORIZONS
+	#include "/lib/DistantHorizons_projections.glsl"
+#endif
 #include "/lib/sky_gradient.glsl"
 #include "/lib/waterBump.glsl"
 
@@ -340,6 +344,12 @@ void main() {
 		bool isNetherPortal = abs(MATERIALS - 0.4) < 0.01;
 		bool isReflective = isWater || isGlass || isSlime || isIce || isNetherPortal || isReflectiveEntity;
 		bool isEntity = abs(MATERIALS - 0.9) < 0.01 || isReflectiveEntity;
+
+		#if defined VOXY && !defined HAND && !defined ENTITIES
+			if((isIce || isVanillaIce80 > 0.5) && abs(viewToWorld(flatnormal).y) < 0.1 && length(feetPlayerPos.xz) > max(far - 24.0, 12.0)){
+				discard;
+			}
+		#endif
 
 ////////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////// ALBEDO /////////////////////////////////////
@@ -682,7 +692,7 @@ void main() {
 			}
 		#endif
 
-		#if defined DISTANT_HORIZONS && defined DH_OVERDRAW_PREVENTION && !defined HAND
+		#if defined DISTANT_HORIZONS && defined DH_OVERDRAW_PREVENTION && !defined HAND && !defined VOXY
 			#if OVERDRAW_MAX_DISTANCE == 0
 				float maxOverdrawDistance = far;
 			#else

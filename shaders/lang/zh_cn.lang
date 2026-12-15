@@ -1,4 +1,4 @@
-option.SHADER_VERSION_LABEL = Bliss-BSPT by WF99
+option.SHADER_VERSION_LABEL = Bliss-Shader-BSPT §b[Voxy支持版] by WF99
 	prefix.SHADER_VERSION_LABEL = #
 
 profile.veryLow=§a低质量
@@ -1134,3 +1134,8 @@ option.DH_KNOWN_ISSUES.comment=点击以循环已知问题.
 
 option.DISTANT_HORIZONS_SHADOWMAP.comment=§c 如果不知道本选项作用，请勿使用本选项.
 option.TOGGLE_VL_FOG.comment=配置 DH 区块的体积雾密度.
+
+screen.VOXY_SETTINGS = Voxy 设置
+	option.VOXY_AMBIENT_OCCLUSION=LOD 区块环境光遮蔽
+	option.VOXY_SSS=LOD 区块次表面散射
+	option.VOXY_REFLECTIONS=LOD 区块屏幕空间反射
